@@ -19,6 +19,7 @@ button{border:0;border-radius:9px;padding:11px 15px;font-weight:700;cursor:point
 .modal{display:none;position:fixed;inset:0;background:#0b1830a8;z-index:4;padding:18px;overflow:auto}.dialog{background:#fff;max-width:560px;margin:35px auto;border-radius:16px;padding:22px}.dialog h2{margin:0 0 14px;color:var(--navy)}.formgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{display:flex;flex-direction:column;gap:5px}.field label{font-size:12px;font-weight:700;color:#526078}.field.full{grid-column:1/-1}.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 footer{text-align:center;color:var(--muted);font-size:12px;padding:25px}
 @media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}h1{font-size:22px}.formgrid{grid-template-columns:1fr}.field.full{grid-column:auto}.stat{padding:13px}.stat strong{font-size:23px}}
+.enquiry-form{padding:16px 18px;border-bottom:1px solid var(--line)}.enquiry-table{min-width:850px}.quote-actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.quote-actions select{max-width:145px;padding:7px;font-size:12px}.quote-actions button{padding:7px 9px;font-size:12px}.small-muted{font-size:12px;color:var(--muted)}
 
 #loginGate{max-width:440px;margin:36px auto;padding:24px;background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 28px #10233f12}
 #loginGate h2{margin:0 0 6px;color:var(--navy)}#loginGate p{color:var(--muted);font-size:13px}
@@ -58,6 +59,18 @@ body.auth-pending main,body.auth-pending footer{display:none}
 <div id="partnerMessage" role="status" style="font-size:13px;margin-top:10px;color:#526078"></div>
 <div id="partnerRows" style="margin-top:12px"></div>
 </div></section>
+<section class="panel" id="enquiryPanel" style="display:none;margin-bottom:20px">
+<div class="panelhead"><h2>Customer enquiries &amp; quotations</h2><span class="pill">Owner only · Private</span></div>
+<form id="enquiryForm" class="enquiry-form"><div class="formgrid">
+<div class="field"><label for="ecustomer">Customer name</label><input id="ecustomer" required placeholder="Customer or business name"></div>
+<div class="field"><label for="econtact">Customer contact (phone or email)</label><input id="econtact" required placeholder="Phone number or email"></div>
+<div class="field"><label for="eservice">Service requested</label><select id="eservice"><option>Website design</option><option>Graphic design</option><option>Social media</option><option>Digital marketing</option><option>AI solution</option><option>Other</option></select></div>
+<div class="field"><label for="eamount">Quotation amount (KSh)</label><input id="eamount" type="number" min="0" step="1" required placeholder="e.g. 15000"></div>
+<div class="field full"><label for="edescription">Customer requirements / description</label><textarea id="edescription" rows="2" required placeholder="What does the customer need?"></textarea></div>
+<div class="field full"><div class="actions" style="justify-content:flex-start;margin:0"><button class="primary" type="submit">Save enquiry</button><span class="small-muted">Contact details stay in this owner-only section.</span></div></div>
+</div></form>
+<div class="tablewrap"><table class="enquiry-table"><thead><tr><th>Customer / contact</th><th>Service &amp; requirements</th><th>Quote (KSh)</th><th>Quote status</th><th>Project</th><th>Actions</th></tr></thead><tbody id="enquiryRows"></tbody></table></div>
+</section>
 <section class="panel"><div class="panelhead"><h2>Project register</h2><div class="filters"><input id="search" placeholder="Search projects…" aria-label="Search projects"><select id="filter" aria-label="Filter by stage"><option value="">All stages</option><option>New enquiry</option><option>Quotation sent</option><option>Payment confirmed</option><option>Partner assigned</option><option>Work in progress</option><option>Quality check</option><option>Delivered</option></select></div></div>
 <div class="tablewrap"><table><thead><tr><th>Project / customer</th><th>Service</th><th>Stage</th><th>Due date</th><th>Payment</th><th>Details</th></tr></thead><tbody id="rows"></tbody></table></div></section>
 </main><footer>LOOK UP DIGITAL · Helping Businesses Get Found Online</footer>
@@ -89,7 +102,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
   getFirestore, collection, doc, getDoc, getDocs, query, where,
-  addDoc, setDoc, updateDoc, deleteDoc, serverTimestamp
+  addDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -112,6 +125,7 @@ const qcOptions = ["Not checked","In progress","Passed","Needs changes"];
 let currentUser = null;
 let currentRole = null;
 let projects = [];
+let enquiries = [];
 let partnerAccounts = [];
 let activeProjectId = null;
 
@@ -124,6 +138,64 @@ function setNotice(message, error=false) {
   $("statusNotice").style.color = error ? "#8a1c1c" : "#674d00";
 }
 function isOwner(){ return currentUser && currentUser.uid === OWNER_UID; }
+
+function money(value) {
+  return Number(value||0).toLocaleString("en-KE",{maximumFractionDigits:0});
+}
+function renderEnquiries() {
+  $("enquiryRows").innerHTML = enquiries.length ? enquiries.map(q => {
+    const converted = !!q.convertedProjectId;
+    const statusOptions = ["Draft","Sent","Accepted","Rejected"].map(s=>'<option '+(q.quoteStatus===s?'selected':'')+'>'+s+'</option>').join("");
+    return '<tr><td><strong>'+esc(q.customerName)+'</strong><div class="small-muted">'+esc(q.contact)+'</div></td>'+
+      '<td>'+esc(q.service)+'<div class="small-muted">'+esc(q.description)+'</div></td>'+
+      '<td>KSh '+money(q.quoteAmount)+'</td><td><span class="pill">'+esc(q.quoteStatus)+'</span></td>'+
+      '<td>'+(converted?'<span class="pill">Project created</span>':'<span class="small-muted">Not converted</span>')+'</td>'+
+      '<td><div class="quote-actions">'+(isOwner()&&!converted?'<select aria-label="Quotation status" class="quote-status" data-id="'+esc(q.id)+'">'+statusOptions+'</select><button type="button" class="secondary save-quote" data-id="'+esc(q.id)+'">Save status</button>':'')+
+      (isOwner()&&q.quoteStatus==="Accepted"&&!converted?'<button type="button" class="primary convert-quote" data-id="'+esc(q.id)+'">Convert to project</button>':'')+
+      (converted?'<span class="small-muted">Converted</span>':'')+'</div></td></tr>';
+  }).join("") : '<tr><td colspan="6" class="empty">No customer enquiries yet. Add the first enquiry above.</td></tr>';
+}
+async function loadEnquiries() {
+  if (!isOwner()) { enquiries=[]; renderEnquiries(); return; }
+  const snap = await getDocs(collection(db,"enquiries"));
+  enquiries = snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
+  renderEnquiries();
+}
+$("enquiryRows").addEventListener("click",async e=>{
+  const save=e.target.closest(".save-quote"), convert=e.target.closest(".convert-quote");
+  if(save){
+    const id=save.dataset.id, select=$("enquiryRows").querySelector('.quote-status[data-id="'+CSS.escape(id)+'"]');
+    if(!select)return;
+    try{await updateDoc(doc(db,"enquiries",id),{quoteStatus:select.value,updatedAt:serverTimestamp()});await loadEnquiries();setNotice("Quotation status saved.");}
+    catch(error){setNotice("Quotation status could not be saved: "+(error.code||"unknown"),true);}
+  }
+  if(convert){
+    const q=enquiries.find(x=>x.id===convert.dataset.id);
+    if(!q||q.quoteStatus!=="Accepted"||q.convertedProjectId)return;
+    if(!confirm("Create a project from this accepted quotation? The project will remain Not paid until payment is confirmed."))return;
+    try{
+      const batch=writeBatch(db), projectRef=doc(collection(db,"projects")), enquiryRef=doc(db,"enquiries",q.id);
+      batch.set(projectRef,{name:q.service+" - "+q.customerName,customer:q.customerName,service:q.service,
+        stage:"Quotation sent",due:"",payment:"Not paid",quoteAmount:Number(q.quoteAmount||0),assignedPartnerUid:"",
+        progressNotes:q.description||"",qcStatus:"Not checked",deliveryDate:"",createdAt:serverTimestamp(),
+        updatedAt:serverTimestamp(),sourceEnquiryId:q.id});
+      batch.update(enquiryRef,{convertedProjectId:projectRef.id,convertedAt:serverTimestamp(),updatedAt:serverTimestamp()});
+      await batch.commit();await Promise.all([loadEnquiries(),loadProjects()]);
+      setNotice("Accepted quotation converted into a project. Payment remains marked Not paid.");
+    }catch(error){setNotice("Could not convert this quotation: "+(error.code||"unknown"),true);}
+  }
+});
+$("enquiryForm").addEventListener("submit",async e=>{
+  e.preventDefault();if(!isOwner())return;
+  const amount=Number($("eamount").value);
+  if(!Number.isFinite(amount)||amount<0){setNotice("Enter a valid quotation amount.",true);return;}
+  try{
+    await addDoc(collection(db,"enquiries"),{customerName:$("ecustomer").value.trim(),contact:$("econtact").value.trim(),
+      service:$("eservice").value,description:$("edescription").value.trim(),quoteAmount:amount,quoteStatus:"Draft",
+      convertedProjectId:"",createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+    e.target.reset();await loadEnquiries();setNotice("Customer enquiry saved privately.");
+  }catch(error){setNotice("Enquiry could not be saved: "+(error.code||"unknown"),true);}
+});
 
 function render() {
   const q = $("search").value.trim().toLowerCase();
@@ -313,6 +385,8 @@ onAuthStateChanged(auth,async user=>{
   currentUser=user; currentRole=null; projects=[];
   if(!user){
     $("partnerPanel").style.display="none";
+    $("enquiryPanel").style.display="none";
+    enquiries=[]; renderEnquiries();
     partnerAccounts=[];
     document.body.classList.add("auth-pending");
     gate.style.display="block"; logout.style.display="none";
@@ -324,9 +398,12 @@ onAuthStateChanged(auth,async user=>{
   if(user.uid===OWNER_UID){
     currentRole="owner";
     $("partnerPanel").style.display="block";
-    try { await loadPartners(); } catch(error) { $("partnerMessage").textContent="Could not load partner list: "+(error.code||"unknown"); }
+    $("enquiryPanel").style.display="block";
+    try { await loadPartners(); await loadEnquiries(); } catch(error) { $("partnerMessage").textContent="Could not load partner list: "+(error.code||"unknown"); }
   } else {
     $("partnerPanel").style.display="none";
+    $("enquiryPanel").style.display="none";
+    enquiries=[]; renderEnquiries();
     try {
       const profile=await getDoc(doc(db,"users",user.uid));
       if(!profile.exists()||profile.data().role!=="partner"||profile.data().active!==true){
