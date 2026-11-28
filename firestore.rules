@@ -49,6 +49,11 @@ service cloud.firestore {
           ]);
     }
 
+    // Customer enquiries and quotation contacts are visible only to the owner.
+    match /enquiries/{enquiryId} {
+      allow read, create, update, delete: if isOwner();
+    }
+
     // No other collections are accessible unless explicitly added here.
   }
 }
