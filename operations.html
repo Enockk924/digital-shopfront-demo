@@ -29,6 +29,22 @@
 <div class="field full"><label for="notes">Project notes (no passwords or sensitive data)</label><textarea id="notes" maxlength="1000" placeholder="Scope agreed, requirements, quality checks, handover notes..."></textarea></div>
 </div><div class="actions"><button class="btn" type="submit" id="saveBtn">Save project</button><button class="btn secondary hidden" type="button" id="cancelEdit">Cancel edit</button></div>
 </form></section>
+<section class="panel" id="partnerPanel" style="margin-top:18px"><h2>Delivery partner register</h2>
+<p class="muted">Record potential providers before assigning customer work. Start with public business contact details and portfolio links. Do not store passwords, identity documents or confidential customer information.</p>
+<form id="partnerForm"><input type="hidden" id="partnerId">
+<div class="fields">
+<div class="field"><label for="pName">Provider / company name *</label><input id="pName" required maxlength="100" placeholder="Company or provider name"></div>
+<div class="field"><label for="pService">Service they can deliver *</label><select id="pService"><option>AI Solutions & Automation</option><option>Website & App Development</option><option>Digital Marketing & Social Media</option><option>Graphic Design & Branding</option><option>Multiple services</option></select></div>
+<div class="field"><label for="pContact">Business email or public contact</label><input id="pContact" maxlength="120" placeholder="Public business contact"></div>
+<div class="field"><label for="pPortfolio">Website / portfolio URL</label><input id="pPortfolio" type="url" maxlength="250" placeholder="https://..."></div>
+<div class="field"><label for="pPrice">Indicative provider fee (KSh)</label><input id="pPrice" type="number" min="0" step="1" placeholder="Their estimated charge"></div>
+<div class="field"><label for="pTurnaround">Typical turnaround</label><input id="pTurnaround" maxlength="80" placeholder="e.g. 3–5 working days"></div>
+<div class="field"><label for="pStatus">Approval status</label><select id="pStatus"><option>Researching</option><option>Contacted</option><option>Awaiting response</option><option>Trial / sample needed</option><option>Approved</option><option>Not approved</option></select></div>
+<div class="field"><label for="pAgreement">Written white-label terms</label><select id="pAgreement"><option>Not discussed</option><option>Discussed</option><option>Draft sent</option><option>Signed</option></select></div>
+<div class="field full"><label for="pNotes">Evaluation notes</label><textarea id="pNotes" maxlength="700" placeholder="Portfolio quality, communication, reliability, revisions, test task results..."></textarea></div>
+</div><div class="actions"><button class="btn" type="submit" id="pSave">Save provider</button><button class="btn secondary hidden" type="button" id="pCancel">Cancel edit</button></div>
+</form><div class="list-head"><h2>Potential delivery partners</h2><input id="pSearch" style="max-width:260px" placeholder="Search providers"></div><div id="partnerRecords"></div>
+</section>
 <div class="list-head"><h2>Project records</h2><input id="search" style="max-width:260px" placeholder="Search name, service or stage"></div>
 <div id="records"></div>
 <div class="toolbar"><button class="btn secondary" id="export">Download backup</button><button class="btn secondary" id="importBtn">Restore backup</button><input id="importFile" class="hidden" type="file" accept="application/json"><button class="btn warn" id="clear">Delete all records</button></div>
@@ -53,5 +69,16 @@ $('cancelEdit').onclick=reset;$('search').oninput=render;
 $('export').onclick=()=>{const blob=new Blob([JSON.stringify(projects,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='look-up-digital-project-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();URL.revokeObjectURL(a.href);};
 $('importBtn').onclick=()=>$('importFile').click();$('importFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const data=JSON.parse(await f.text());if(!Array.isArray(data)||!data.every(p=>p&&p.id&&p.client))throw Error();if(!confirm('Restore '+data.length+' records? This replaces the records currently saved in this browser.'))return;projects=data;save();render();alert('Backup restored.');}catch{alert('That backup file could not be read.');}e.target.value='';};
 $('clear').onclick=()=>{if(!projects.length)return;if(confirm('Permanently delete all project records from this browser? Export a backup first if needed.')){projects=[];save();render();reset();}};
+
+const PARTNER_KEY='lookupDigitalPartnerRegisterV1';let providers=[];try{providers=JSON.parse(localStorage.getItem(PARTNER_KEY)||'[]');if(!Array.isArray(providers))providers=[]}catch{providers=[]}
+const pFields=['pName','pService','pContact','pPortfolio','pPrice','pTurnaround','pStatus','pAgreement','pNotes'];
+const saveProviders=()=>localStorage.setItem(PARTNER_KEY,JSON.stringify(providers));
+function renderProviders(){const q=$('pSearch').value.toLowerCase();const items=providers.filter(p=>pFields.some(k=>String(p[k]||'').toLowerCase().includes(q))).sort((a,b)=>(b.updated||0)-(a.updated||0));$('partnerRecords').innerHTML=items.length?items.map(p=>'<article class="project"><div class="project-top"><div><h3>'+esc(p.pName)+'</h3><div class="muted">'+esc(p.pService)+'</div></div><span class="pill">'+esc(p.pStatus)+'</span></div><div class="details"><div><span>Public contact</span>'+esc(p.pContact||'Not added')+'</div><div><span>Portfolio</span>'+(p.pPortfolio?'<a href="'+esc(p.pPortfolio)+'" target="_blank" rel="noopener">Open portfolio</a>':'Not added')+'</div><div><span>Indicative fee</span>KSh '+money(p.pPrice)+'</div><div><span>Turnaround</span>'+esc(p.pTurnaround||'Not known')+'</div><div><span>White-label terms</span>'+esc(p.pAgreement)+'</div></div>'+(p.pNotes?'<p class="muted">'+esc(p.pNotes)+'</p>':'')+'<div class="actions"><button class="btn secondary" onclick="editProvider(\''+p.id+'\')">Edit</button><button class="btn warn" onclick="deleteProvider(\''+p.id+'\')">Delete</button></div></article>').join(''):'<div class="panel empty">No providers saved yet. Add companies you are researching above.</div>';}
+$('partnerForm').addEventListener('submit',e=>{e.preventDefault();const id=$('partnerId').value;const p={};pFields.forEach(k=>p[k]=$(k).value.trim());p.updated=Date.now();if(id){const i=providers.findIndex(x=>x.id===id);if(i>=0)providers[i]={...providers[i],...p};}else{p.id=String(Date.now())+'-'+Math.random().toString(36).slice(2,7);providers.push(p);}saveProviders();resetProvider();renderProviders();});
+function resetProvider(){$('partnerForm').reset();$('partnerId').value='';$('pSave').textContent='Save provider';$('pCancel').classList.add('hidden');}
+window.editProvider=id=>{const p=providers.find(x=>x.id===id);if(!p)return;pFields.forEach(k=>$(k).value=p[k]||'');$('partnerId').value=id;$('pSave').textContent='Update provider';$('pCancel').classList.remove('hidden');$('partnerPanel').scrollIntoView({behavior:'smooth'});};
+window.deleteProvider=id=>{if(!confirm('Delete this provider record?'))return;providers=providers.filter(p=>p.id!==id);saveProviders();renderProviders();};
+$('pCancel').onclick=resetProvider;$('pSearch').oninput=renderProviders;
+renderProviders();
 render();
 </script></body></html>
